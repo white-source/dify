@@ -16,6 +16,17 @@ import {
 import { isClient } from '@/utils/client'
 import { request } from './base'
 
+const isAbortLikeError = (error: unknown): boolean => {
+  if (!(error instanceof Error))
+    return false
+
+  if (error.name === 'AbortError')
+    return true
+
+  const message = error.message.toLowerCase()
+  return message.includes('aborted') || message.includes('cancelled') || message.includes('canceled')
+}
+
 const getMarketplaceHeaders = () => new Headers({
   'X-Dify-Version': !IS_MARKETPLACE ? APP_VERSION : '999.0.0',
 })
@@ -56,6 +67,8 @@ const marketplaceLink = new OpenAPILink(marketplaceRouterContract, {
   },
   interceptors: [
     onError((error) => {
+      if (isAbortLikeError(error))
+        return
       console.error(error)
     }),
   ],
@@ -78,6 +91,8 @@ const consoleLink = new OpenAPILink(consoleRouterContract, {
   },
   interceptors: [
     onError((error) => {
+      if (isAbortLikeError(error))
+        return
       console.error(error)
     }),
   ],

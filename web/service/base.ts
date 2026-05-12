@@ -824,6 +824,17 @@ export const request = async<T>(url: string, options = {}, otherOptions?: IOther
     }
   }
   catch (error) {
+    if (
+      error instanceof Error
+      && (
+        error.name === 'AbortError'
+        || error.message.toLowerCase().includes('aborted')
+        || error.message.toLowerCase().includes('cancelled')
+        || error.message.toLowerCase().includes('canceled')
+      )
+    ) {
+      return Promise.reject(error)
+    }
     console.error(error)
     return Promise.reject(error)
   }

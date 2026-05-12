@@ -3,12 +3,105 @@ DOCKER_REGISTRY=langgenius
 WEB_IMAGE=$(DOCKER_REGISTRY)/dify-web
 API_IMAGE=$(DOCKER_REGISTRY)/dify-api
 VERSION=latest
+DOCKER_COMPOSE_FILE=docker-compose.middleware.yaml
+DOCKER_ENV_FILE=middleware.env
+DOCKER_PROJECT=dify
 
 # Default target - show help
 .DEFAULT_GOAL := help
 
 # Backend Development Environment Setup
 .PHONY: dev-setup prepare-docker prepare-web prepare-api
+
+# Runtime Startup Targets
+.PHONY: start-web start-web-bg start-web-fg start-api start-api-bg start-api-fg start-docker start-all start-all-bg start-all-fg stop-web stop-api stop-docker stop-all logs-web logs-api status kill-port-%
+
+kill-port-%:
+	@PIDS=$$(ss -ltnp "( sport = :$* )" 2>/dev/null | grep -o 'pid=[0-9]\+' | cut -d= -f2 | sort -u); \
+	if [ -n "$$PIDS" ]; then \
+		echo "🛑 Killing processes on port $*: $$PIDS"; \
+		kill $$PIDS 2>/dev/null || true; \
+		sleep 1; \
+		PIDS=$$(ss -ltnp "( sport = :$* )" 2>/dev/null | grep -o 'pid=[0-9]\+' | cut -d= -f2 | sort -u); \
+		if [ -n "$$PIDS" ]; then \
+			echo "⚠️ Force killing processes on port $*: $$PIDS"; \
+			kill -9 $$PIDS 2>/dev/null || true; \
+		fi; \
+	else \
+		echo "ℹ️ No process is listening on port $*"; \
+	fi
+
+start-web: start-web-bg
+
+start-web-fg: kill-port-3000
+	@echo "🚀 Starting web..."
+	@pnpm install && WATCHPACK_POLLING=$${WATCHPACK_POLLING:-true} CHOKIDAR_USEPOLLING=$${CHOKIDAR_USEPOLLING:-1} pnpm --dir web dev --webpack
+
+start-web-bg: kill-port-3000
+	@echo "🚀 Starting web in background..."
+	@nohup sh -c 'pnpm install && WATCHPACK_POLLING=$${WATCHPACK_POLLING:-true} CHOKIDAR_USEPOLLING=$${CHOKIDAR_USEPOLLING:-1} pnpm --dir web dev --webpack' > /tmp/dify-start-web.log 2>&1 &
+	@echo "📝 Web logs: /tmp/dify-start-web.log"
+
+start-api: start-api-bg
+
+start-api-fg: kill-port-5001
+	@echo "🚀 Starting api..."
+	@cd api && uv run flask db upgrade
+	@cd api && uv run flask run --host 0.0.0.0 --port=5001 --debug
+
+start-api-bg: kill-port-5001
+	@echo "🚀 Starting api in background..."
+	@nohup sh -c 'cd api && uv run flask db upgrade && uv run flask run --host 0.0.0.0 --port=5001 --debug' > /tmp/dify-start-api.log 2>&1 &
+	@echo "📝 API logs: /tmp/dify-start-api.log"
+
+start-docker:
+	@echo "🚀 Restarting docker middleware..."
+	@cd docker && docker compose --env-file $(DOCKER_ENV_FILE) -f $(DOCKER_COMPOSE_FILE) -p $(DOCKER_PROJECT) down --remove-orphans || true
+	@cd docker && docker compose --env-file $(DOCKER_ENV_FILE) -f $(DOCKER_COMPOSE_FILE) -p $(DOCKER_PROJECT) up -d
+
+start-all: start-all-bg
+
+start-all-fg: start-docker
+	@echo "🚀 Starting api in background..."
+	@$(MAKE) start-api-bg
+	@echo "📝 API logs: /tmp/dify-start-api.log"
+	@echo "🚀 Starting web in foreground..."
+	@$(MAKE) start-web-fg
+
+start-all-bg: start-docker
+	@$(MAKE) start-api-bg
+	@$(MAKE) start-web-bg
+	@echo "✅ All services started in background"
+
+stop-web: kill-port-3000
+	@echo "✅ Web stopped"
+
+stop-api: kill-port-5001
+	@echo "✅ API stopped"
+
+stop-docker:
+	@echo "🛑 Stopping docker middleware..."
+	@cd docker && docker compose --env-file $(DOCKER_ENV_FILE) -f $(DOCKER_COMPOSE_FILE) -p $(DOCKER_PROJECT) down
+
+stop-all: stop-web stop-api stop-docker
+	@echo "✅ All services stopped"
+
+logs-web:
+	@echo "📄 Tailing web logs: /tmp/dify-start-web.log"
+	@tail -n 200 -f /tmp/dify-start-web.log
+
+logs-api:
+	@echo "📄 Tailing api logs: /tmp/dify-start-api.log"
+	@tail -n 200 -f /tmp/dify-start-api.log
+
+status:
+	@echo "📊 Service status"
+	@echo "--- web (3000) ---"
+	@ss -ltnp "( sport = :3000 )" 2>/dev/null || true
+	@echo "--- api (5001) ---"
+	@ss -ltnp "( sport = :5001 )" 2>/dev/null || true
+	@echo "--- docker project: $(DOCKER_PROJECT) ---"
+	@cd docker && docker compose --env-file $(DOCKER_ENV_FILE) -f $(DOCKER_COMPOSE_FILE) -p $(DOCKER_PROJECT) ps || true
 
 # Dev setup target
 dev-setup: prepare-docker prepare-web prepare-api
@@ -133,6 +226,25 @@ help:
 	@echo "  make prepare-web    - Set up web environment"
 	@echo "  make prepare-api    - Set up API environment"
 	@echo "  make dev-clean      - Stop Docker middleware containers"
+	@echo ""
+	@echo "Run Targets:"
+	@echo "  make start-docker   - Restart docker middleware"
+	@echo "  make start-api      - Kill old process on 5001 and start api in background"
+	@echo "  make start-api-fg   - Kill old process on 5001 and start api in foreground"
+	@echo "  make start-api-bg   - Kill old process on 5001 and start api in background"
+	@echo "  make start-web      - Kill old process on 3000 and start web in background"
+	@echo "  make start-web-fg   - Kill old process on 3000 and start web in foreground"
+	@echo "  make start-web-bg   - Kill old process on 3000 and start web in background"
+	@echo "  make start-all      - Start docker + api(background) + web(background)"
+	@echo "  make start-all-fg   - Start docker + api(background) + web(foreground)"
+	@echo "  make start-all-bg   - Start docker + api(background) + web(background)"
+	@echo "  make stop-docker    - Stop docker middleware"
+	@echo "  make stop-api       - Stop api process on 5001"
+	@echo "  make stop-web       - Stop web process on 3000"
+	@echo "  make stop-all       - Stop web + api + docker middleware"
+	@echo "  make logs-web       - Tail web logs from /tmp/dify-start-web.log"
+	@echo "  make logs-api       - Tail api logs from /tmp/dify-start-api.log"
+	@echo "  make status         - Show web/api port and docker status"
 	@echo ""
 	@echo "Backend Code Quality:"
 	@echo "  make format         - Format code with ruff"

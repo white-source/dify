@@ -5,4 +5,8 @@ set -x
 SCRIPT_DIR="$(dirname "$(realpath "$0")")"
 ROOT_DIR="$(dirname "$SCRIPT_DIR")"
 
-pnpm --dir "$ROOT_DIR" install && pnpm --dir "$ROOT_DIR/web" dev:inspect
+# Linux defaults may hit inotify limits in large monorepos; polling avoids hard hangs.
+export WATCHPACK_POLLING="${WATCHPACK_POLLING:-true}"
+export CHOKIDAR_USEPOLLING="${CHOKIDAR_USEPOLLING:-1}"
+
+pnpm --dir "$ROOT_DIR" install && pnpm --dir "$ROOT_DIR/web" dev --webpack
